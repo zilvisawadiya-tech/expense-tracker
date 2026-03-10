@@ -1,0 +1,410 @@
+import { useState, useMemo } from "react";
+import { PieChart, Pie, Cell, Tooltip, BarChart, Bar, XAxis, YAxis, ResponsiveContainer, CartesianGrid } from "recharts";
+
+const CATEGORIES = ["Food","Transport","Shopping","Entertainment","Health","Utilities","Rent","Education","Other"];
+const CAT_COLORS = {"Food":"#f97316","Transport":"#3b82f6","Shopping":"#ec4899","Entertainment":"#a855f7","Health":"#22c55e","Utilities":"#eab308","Rent":"#ef4444","Education":"#06b6d4","Other":"#94a3b8"};
+const CAT_ICONS = {"Food":"🍜","Transport":"🚗","Shopping":"🛍️","Entertainment":"🎮","Health":"💊","Utilities":"⚡","Rent":"🏠","Education":"📚","Other":"📦"};
+
+function getToday() { return new Date().toISOString().split("T")[0]; }
+function getMonth(d) { return d.slice(0,7); }
+function fmt(n) { return "₹" + Number(n).toLocaleString("en-IN",{maximumFractionDigits:0}); }
+function fmtDate(d) { return new Date(d+"T00:00:00").toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"}); }
+
+function seedData() {
+  const today = new Date();
+  const rows = [];
+  let id = 1;
+  for (let m = 2; m >= 0; m--) {
+    const base = new Date(today.getFullYear(), today.getMonth()-m, 1);
+    const daysInMonth = m===0 ? today.getDate() : new Date(base.getFullYear(), base.getMonth()+1, 0).getDate();
+    const d1 = new Date(base.getFullYear(), base.getMonth(), 1).toISOString().split("T")[0];
+    rows.push({id:id++,date:d1,category:"Rent",description:"Monthly Rent",amount:12000});
+    const d5 = new Date(base.getFullYear(), base.getMonth(), Math.min(5,daysInMonth)).toISOString().split("T")[0];
+    rows.push({id:id++,date:d5,category:"Utilities",description:"Electricity Bill",amount:1200});
+    rows.push({id:id++,date:d5,category:"Utilities",description:"Internet Bill",amount:800});
+    for (let day = 1; day <= daysInMonth; day++) {
+      const d = new Date(base.getFullYear(), base.getMonth(), day).toISOString().split("T")[0];
+      if (Math.random()<0.85) rows.push({id:id++,date:d,category:"Food",description:["Zomato Order","Swiggy Lunch","Groceries","Chai & Snacks","Dinner Out"][Math.floor(Math.random()*5)],amount:Math.floor(Math.random()*600+80)});
+      if (Math.random()<0.6) rows.push({id:id++,date:d,category:"Transport",description:["Ola Ride","Petrol","Metro Card","Rapido"][Math.floor(Math.random()*4)],amount:Math.floor(Math.random()*300+30)});
+      if (Math.random()<0.3) rows.push({id:id++,date:d,category:"Shopping",description:["Amazon","Myntra","DMart","Blinkit"][Math.floor(Math.random()*4)],amount:Math.floor(Math.random()*2000+200)});
+      if (Math.random()<0.2) rows.push({id:id++,date:d,category:"Entertainment",description:["Netflix","Movie Ticket","Concert","BookMyShow"][Math.floor(Math.random()*4)],amount:Math.floor(Math.random()*500+100)});
+      if (Math.random()<0.15) rows.push({id:id++,date:d,category:"Health",description:["Pharmacy","Doctor Visit","Gym"][Math.floor(Math.random()*3)],amount:Math.floor(Math.random()*800+100)});
+    }
+  }
+  return rows.sort((a,b)=>b.date.localeCompare(a.date));
+}
+
+const INIT_EXPENSES = seedData();
+
+export default function Dashboard() {
+  const [expenses, setExpenses] = useState(INIT_EXPENSES);
+  const [category, setCategory] = useState("Food");
+  const [description, setDescription] = useState("");
+  const [amount, setAmount] = useState("");
+  const [date, setDate] = useState(getToday());
+  const [showTodayModal, setShowTodayModal] = useState(false);
+  const [showMonthModal, setShowMonthModal] = useState(false);
+  const [showWA, setShowWA] = useState(false);
+  const [addMsg, setAddMsg] = useState("");
+
+  const today = getToday();
+  const thisMonth = getMonth(today);
+  const thisYear = today.slice(0,4);
+
+  const todayExpenses = useMemo(()=>expenses.filter(e=>e.date===today),[expenses,today]);
+  const todayTotal = useMemo(()=>todayExpenses.reduce((s,e)=>s+e.amount,0),[todayExpenses]);
+  const monthExpenses = useMemo(()=>expenses.filter(e=>getMonth(e.date)===thisMonth),[expenses,thisMonth]);
+  const monthTotal = useMemo(()=>monthExpenses.reduce((s,e)=>s+e.amount,0),[monthExpenses]);
+  const dayOfMonth = new Date().getDate();
+  const dailyAvg = dayOfMonth > 0 ? monthTotal / dayOfMonth : 0;
+
+  const prevMonthDate = new Date(); prevMonthDate.setMonth(prevMonthDate.getMonth()-1);
+  const prevMonth = prevMonthDate.toISOString().slice(0,7);
+  const prevMonthTotal = useMemo(()=>expenses.filter(e=>getMonth(e.date)===prevMonth).reduce((s,e)=>s+e.amount,0),[expenses,prevMonth]);
+  const qoq = prevMonthTotal>0 ? ((monthTotal-prevMonthTotal)/prevMonthTotal*100).toFixed(1) : null;
+
+  const prevYearMonth = `${parseInt(thisYear)-1}-${thisMonth.slice(5)}`;
+  const prevYearMonthTotal = useMemo(()=>expenses.filter(e=>getMonth(e.date)===prevYearMonth).reduce((s,e)=>s+e.amount,0),[expenses,prevYearMonth]);
+  const yoy = prevYearMonthTotal>0 ? ((monthTotal-prevYearMonthTotal)/prevYearMonthTotal*100).toFixed(1) : null;
+
+  function topCats(exps, n=3) {
+    const map = {};
+    exps.forEach(e=>{ map[e.category]=(map[e.category]||0)+e.amount; });
+    return Object.entries(map).sort((a,b)=>b[1]-a[1]).slice(0,n).map(([cat,amt])=>({cat,amt}));
+  }
+
+  const monthTopCats = useMemo(()=>topCats(monthExpenses,5),[monthExpenses]);
+  const monthPieData = useMemo(()=>{
+    const map={};
+    monthExpenses.forEach(e=>{map[e.category]=(map[e.category]||0)+e.amount;});
+    const sorted = Object.entries(map).sort((a,b)=>b[1]-a[1]);
+    const top5 = sorted.slice(0,5);
+    const otherAmt = sorted.slice(5).reduce((s,[,v])=>s+v,0);
+    const result = top5.map(([name,value])=>({name,value,color:CAT_COLORS[name]||"#94a3b8"}));
+    if(otherAmt>0) result.push({name:"Other",value:otherAmt,color:"#64748b"});
+    return result;
+  },[monthExpenses]);
+
+  const last7Data = useMemo(()=>{
+    const days=[];
+    for(let i=6;i>=0;i--){
+      const d=new Date(); d.setDate(d.getDate()-i);
+      const ds=d.toISOString().split("T")[0];
+      const label=d.toLocaleDateString("en-IN",{weekday:"short"});
+      const total=expenses.filter(e=>e.date===ds).reduce((s,e)=>s+e.amount,0);
+      days.push({label,total,date:ds});
+    }
+    return days;
+  },[expenses]);
+
+  const last7TopCats = useMemo(()=>{
+    const sevenDaysAgo=new Date(); sevenDaysAgo.setDate(sevenDaysAgo.getDate()-6);
+    const ds=sevenDaysAgo.toISOString().split("T")[0];
+    return topCats(expenses.filter(e=>e.date>=ds),3);
+  },[expenses]);
+
+  const runRateData = useMemo(()=>{
+    const months=[];
+    for(let i=1;i<=3;i++){
+      const d=new Date(); d.setMonth(d.getMonth()-i);
+      const m=d.toISOString().slice(0,7);
+      const total=expenses.filter(e=>getMonth(e.date)===m).reduce((s,e)=>s+e.amount,0);
+      months.push(total);
+    }
+    const avg=months.reduce((s,v)=>s+v,0)/3;
+    return {monthlyAvg:avg, annualRunRate:avg*12};
+  },[expenses]);
+
+  const yesterday = new Date(); yesterday.setDate(yesterday.getDate()-1);
+  const yd = yesterday.toISOString().split("T")[0];
+  const ydExpenses = expenses.filter(e=>e.date===yd);
+  const ydTop3 = topCats(ydExpenses,3);
+  const ydTotal = ydExpenses.reduce((s,e)=>s+e.amount,0);
+
+  const waMessage = useMemo(()=>{
+    const dayName = yesterday.toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"short"});
+    let msg = `📊 *Daily Expense Report*\n📅 ${dayName}\n\n`;
+    msg += `*Yesterday's Expenses: ${fmt(ydTotal)}*\n`;
+    if(ydTop3.length===0) msg+="No expenses logged yesterday.\n";
+    else ydTop3.forEach((c,i)=>{ msg+=`${i+1}. ${CAT_ICONS[c.cat]||"📦"} ${c.cat}: ${fmt(c.amt)}\n`; });
+    msg+=`\n📅 *This Month (${new Date().toLocaleDateString("en-IN",{month:"long"})}): ${fmt(monthTotal)}*\n`;
+    msg+=`📊 Category Breakdown:\n`;
+    monthTopCats.forEach((c,i)=>{ msg+=`${i+1}. ${CAT_ICONS[c.cat]||"📦"} ${c.cat}: ${fmt(c.amt)}\n`; });
+    msg+=`\n📈 Daily Avg: ${fmt(dailyAvg)}\n`;
+    msg+=`\n_Sent from My Money Map_ 💰`;
+    return msg;
+  },[ydTotal,ydTop3,monthTotal,monthTopCats,dailyAvg]);
+
+  function addExpense() {
+    if(!description.trim()||!amount||isNaN(+amount)||+amount<=0){
+      setAddMsg("⚠️ Please fill all fields correctly.");
+      setTimeout(()=>setAddMsg(""),2500); return;
+    }
+    setExpenses(prev=>[{id:Date.now(),date,category,description:description.trim(),amount:parseFloat(amount)},...prev]);
+    setDescription(""); setAmount("");
+    setAddMsg("✅ Expense added!"); setTimeout(()=>setAddMsg(""),2000);
+  }
+
+  const S = {
+    card: {background:"linear-gradient(145deg,#1a1f35,#141828)",border:"1px solid #252d45",borderRadius:16,padding:"20px 22px"},
+    input: {background:"#1e2130",border:"1px solid #2e3347",borderRadius:8,color:"#e2e8f0",padding:"10px 14px",fontSize:14,outline:"none",width:"100%",boxSizing:"border-box"},
+  };
+
+  return (
+    <div style={{fontFamily:"'DM Sans','Segoe UI',sans-serif",background:"#0d1117",minHeight:"100vh",color:"#e2e8f0",paddingBottom:60}}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Syne:wght@700;800&display=swap');
+        *{box-sizing:border-box}
+        ::-webkit-scrollbar{width:6px}::-webkit-scrollbar-track{background:#0d1117}::-webkit-scrollbar-thumb{background:#2e3347;border-radius:3px}
+        .hov-card:hover{transform:translateY(-2px);transition:transform 0.2s;cursor:pointer}
+        .add-btn:hover{background:#7c3aed!important}
+        .wa-btn:hover{background:#1da851!important}
+        .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:100;display:flex;align-items:center;justify-content:center;padding:16px}
+        .modal{background:#141828;border:1px solid #252d45;border-radius:20px;padding:28px;max-width:500px;width:100%;max-height:85vh;overflow-y:auto}
+        input[type=date]::-webkit-calendar-picker-indicator{filter:invert(1)}
+        .del-btn:hover{color:#f87171!important}
+      `}</style>
+
+      {/* HEADER */}
+      <div style={{background:"linear-gradient(135deg,#0f1729,#141e35)",borderBottom:"1px solid #1e2a42",padding:"20px 24px 18px"}}>
+        <div style={{maxWidth:980,margin:"0 auto",display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:12}}>
+          <div>
+            <h1 style={{margin:0,fontFamily:"'Syne',sans-serif",fontSize:26,fontWeight:800,background:"linear-gradient(90deg,#a78bfa,#60a5fa)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent"}}>
+              💸 My Money Map
+            </h1>
+            <p style={{margin:"3px 0 0",fontSize:11,color:"#4a5568",letterSpacing:"1.5px"}}>
+              DAILY EXPENSE TRACKER · {new Date().toLocaleDateString("en-IN",{month:"long",year:"numeric"}).toUpperCase()}
+            </p>
+          </div>
+          <button className="wa-btn" onClick={()=>setShowWA(true)}
+            style={{background:"#128c3e",color:"#fff",border:"none",borderRadius:12,padding:"11px 22px",fontSize:14,fontWeight:600,cursor:"pointer",display:"flex",alignItems:"center",gap:8,transition:"background 0.2s"}}>
+            <span style={{fontSize:18}}>📲</span> Send WhatsApp Summary
+          </button>
+        </div>
+      </div>
+
+      <div style={{maxWidth:980,margin:"0 auto",padding:"24px 16px"}}>
+
+        {/* ADD EXPENSE */}
+        <div style={{...S.card,marginBottom:24,borderLeft:"3px solid #7c3aed"}}>
+          <h2 style={{margin:"0 0 14px",fontFamily:"'Syne',sans-serif",fontSize:13,color:"#a78bfa",letterSpacing:"1.5px"}}>➕ ADD EXPENSE</h2>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr auto",gap:10,alignItems:"end",flexWrap:"wrap"}}>
+            <div>
+              <p style={{margin:"0 0 5px",fontSize:11,color:"#6b7280"}}>Category</p>
+              <select value={category} onChange={e=>setCategory(e.target.value)} style={S.input}>
+                {CATEGORIES.map(c=><option key={c} value={c}>{CAT_ICONS[c]} {c}</option>)}
+              </select>
+            </div>
+            <div>
+              <p style={{margin:"0 0 5px",fontSize:11,color:"#6b7280"}}>Description</p>
+              <input style={S.input} placeholder="e.g. Zomato lunch" value={description} onChange={e=>setDescription(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addExpense()}/>
+            </div>
+            <div>
+              <p style={{margin:"0 0 5px",fontSize:11,color:"#6b7280"}}>Amount (₹) & Date</p>
+              <div style={{display:"flex",gap:8}}>
+                <input style={{...S.input}} placeholder="₹ Amount" type="number" value={amount} onChange={e=>setAmount(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addExpense()}/>
+                <input style={{...S.input,width:130}} type="date" value={date} onChange={e=>setDate(e.target.value)}/>
+              </div>
+            </div>
+            <button className="add-btn" onClick={addExpense}
+              style={{background:"#6d28d9",color:"#fff",border:"none",borderRadius:10,padding:"10px 24px",fontSize:14,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap",height:42,transition:"background 0.2s"}}>
+              Add
+            </button>
+          </div>
+          {addMsg && <p style={{margin:"8px 0 0",fontSize:13,color:addMsg.startsWith("✅")?"#22c55e":"#fbbf24"}}>{addMsg}</p>}
+        </div>
+
+        {/* STAT CARDS */}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:14,marginBottom:24}}>
+          <div className="hov-card" onClick={()=>setShowTodayModal(true)} style={{...S.card,borderTop:"2px solid #f97316"}}>
+            <p style={{margin:"0 0 4px",fontSize:11,color:"#6b7280",textTransform:"uppercase",letterSpacing:"1px"}}>Today's Spent</p>
+            <p style={{margin:0,fontSize:28,fontWeight:700,color:"#f97316"}}>{fmt(todayTotal)}</p>
+            <p style={{margin:"5px 0 0",fontSize:11,color:"#3b82f6"}}>👆 Tap for top 5 transactions</p>
+          </div>
+          <div className="hov-card" onClick={()=>setShowMonthModal(true)} style={{...S.card,borderTop:"2px solid #60a5fa"}}>
+            <p style={{margin:"0 0 4px",fontSize:11,color:"#6b7280",textTransform:"uppercase",letterSpacing:"1px"}}>This Month</p>
+            <p style={{margin:0,fontSize:28,fontWeight:700,color:"#60a5fa"}}>{fmt(monthTotal)}</p>
+            <div style={{display:"flex",gap:6,marginTop:5,flexWrap:"wrap"}}>
+              {qoq!==null && <span style={{fontSize:11,color:parseFloat(qoq)>0?"#f87171":"#22c55e",background:"rgba(255,255,255,0.06)",borderRadius:4,padding:"2px 7px"}}>QoQ {parseFloat(qoq)>0?"+":""}{qoq}%</span>}
+              {yoy!==null && <span style={{fontSize:11,color:parseFloat(yoy)>0?"#f87171":"#22c55e",background:"rgba(255,255,255,0.06)",borderRadius:4,padding:"2px 7px"}}>YoY {parseFloat(yoy)>0?"+":""}{yoy}%</span>}
+              {yoy===null && <span style={{fontSize:11,color:"#6b7280",background:"rgba(255,255,255,0.05)",borderRadius:4,padding:"2px 7px"}}>No YoY data yet</span>}
+            </div>
+          </div>
+          <div style={{...S.card,borderTop:"2px solid #a78bfa"}}>
+            <p style={{margin:"0 0 4px",fontSize:11,color:"#6b7280",textTransform:"uppercase",letterSpacing:"1px"}}>Daily Avg</p>
+            <p style={{margin:0,fontSize:28,fontWeight:700,color:"#a78bfa"}}>{fmt(dailyAvg)}</p>
+            <p style={{margin:"5px 0 0",fontSize:11,color:"#6b7280"}}>Based on {dayOfMonth} days elapsed</p>
+          </div>
+          <div style={{...S.card,borderTop:"2px solid #22c55e"}}>
+            <p style={{margin:"0 0 4px",fontSize:11,color:"#6b7280",textTransform:"uppercase",letterSpacing:"1px"}}>Annual Run Rate</p>
+            <p style={{margin:0,fontSize:28,fontWeight:700,color:"#22c55e"}}>{fmt(runRateData.annualRunRate)}</p>
+            <p style={{margin:"5px 0 0",fontSize:11,color:"#6b7280"}}>~{fmt(runRateData.monthlyAvg)}/mo · 3-mo avg</p>
+          </div>
+        </div>
+
+        {/* PIE + LAST 7 DAYS */}
+        <div style={{display:"grid",gridTemplateColumns:"1.2fr 1.4fr",gap:20,marginBottom:24}}>
+          <div style={S.card}>
+            <h3 style={{margin:"0 0 16px",fontFamily:"'Syne',sans-serif",fontSize:13,color:"#94a3b8",letterSpacing:"1.5px"}}>🥧 TOP 5 CATEGORIES · THIS MONTH</h3>
+            <div style={{display:"flex",gap:16,alignItems:"center"}}>
+              <div style={{flex:"0 0 140px"}}>
+                <ResponsiveContainer width={140} height={140}>
+                  <PieChart>
+                    <Pie data={monthPieData} dataKey="value" cx="50%" cy="50%" outerRadius={65} paddingAngle={2} innerRadius={28}>
+                      {monthPieData.map((entry,i)=><Cell key={i} fill={entry.color}/>)}
+                    </Pie>
+                    <Tooltip formatter={(v,n)=>[fmt(v), n]} contentStyle={{background:"#1a1f35",border:"1px solid #252d45",borderRadius:8,color:"#e2e8f0",fontSize:12}}/>
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <div style={{flex:1,display:"flex",flexDirection:"column",gap:7}}>
+                {monthPieData.map((d,i)=>{
+                  const pct = monthTotal>0 ? ((d.value/monthTotal)*100).toFixed(1) : "0.0";
+                  return (
+                    <div key={d.name} style={{display:"flex",alignItems:"center",gap:8}}>
+                      <span style={{width:10,height:10,borderRadius:"50%",background:d.color,flexShrink:0}}/>
+                      <span style={{fontSize:12,color:"#cbd5e1",flex:1,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>
+                        {CAT_ICONS[d.name]||"📦"} {d.name}
+                      </span>
+                      <span style={{fontSize:12,fontWeight:700,color:d.color,whiteSpace:"nowrap"}}>{pct}%</span>
+                      <span style={{fontSize:12,fontWeight:600,color:"#e2e8f0",whiteSpace:"nowrap"}}>{fmt(d.value)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div style={S.card}>
+            <h3 style={{margin:"0 0 6px",fontFamily:"'Syne',sans-serif",fontSize:13,color:"#94a3b8",letterSpacing:"1.5px"}}>📅 LAST 7 DAYS</h3>
+            <div style={{display:"flex",gap:6,marginBottom:12,flexWrap:"wrap"}}>
+              {last7TopCats.map(c=>(
+                <span key={c.cat} style={{fontSize:11,padding:"2px 8px",borderRadius:20,background:`${CAT_COLORS[c.cat]}22`,color:CAT_COLORS[c.cat],border:`1px solid ${CAT_COLORS[c.cat]}44`}}>
+                  {CAT_ICONS[c.cat]} {c.cat}: {fmt(c.amt)}
+                </span>
+              ))}
+            </div>
+            <ResponsiveContainer width="100%" height={175}>
+              <BarChart data={last7Data} barSize={26}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e2130" vertical={false}/>
+                <XAxis dataKey="label" tick={{fill:"#6b7280",fontSize:12}} axisLine={false} tickLine={false}/>
+                <YAxis tick={{fill:"#6b7280",fontSize:11}} axisLine={false} tickLine={false} tickFormatter={v=>`₹${v>=1000?Math.round(v/1000)+"k":v}`}/>
+                <Tooltip formatter={(v)=>fmt(v)} contentStyle={{background:"#1a1f35",border:"1px solid #252d45",borderRadius:8,color:"#e2e8f0",fontSize:13}}/>
+                <Bar dataKey="total" radius={[6,6,0,0]}>
+                  {last7Data.map((entry,i)=><Cell key={i} fill={entry.date===today?"#a78bfa":"#4c1d95"}/>)}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* RECENT EXPENSES */}
+        <div style={S.card}>
+          <h3 style={{margin:"0 0 14px",fontFamily:"'Syne',sans-serif",fontSize:13,color:"#94a3b8",letterSpacing:"1.5px"}}>🧾 RECENT EXPENSES</h3>
+          <div style={{display:"flex",flexDirection:"column",gap:7,maxHeight:340,overflowY:"auto"}}>
+            {expenses.slice(0,25).map(e=>(
+              <div key={e.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",background:"rgba(255,255,255,0.03)",borderRadius:10,padding:"10px 14px",border:"1px solid #1e2130"}}>
+                <div style={{display:"flex",alignItems:"center",gap:12}}>
+                  <span style={{fontSize:18,width:26,textAlign:"center"}}>{CAT_ICONS[e.category]||"📦"}</span>
+                  <div>
+                    <p style={{margin:0,fontSize:14,fontWeight:500,color:"#e2e8f0"}}>{e.description}</p>
+                    <p style={{margin:0,fontSize:11,color:"#6b7280"}}>{e.category} · {fmtDate(e.date)}</p>
+                  </div>
+                </div>
+                <div style={{display:"flex",alignItems:"center",gap:12}}>
+                  <span style={{fontWeight:700,color:CAT_COLORS[e.category]||"#e2e8f0",fontSize:15,whiteSpace:"nowrap"}}>{fmt(e.amount)}</span>
+                  <button className="del-btn" onClick={()=>setExpenses(prev=>prev.filter(x=>x.id!==e.id))}
+                    style={{background:"transparent",border:"none",color:"#2e3347",cursor:"pointer",fontSize:15,padding:"2px 6px",borderRadius:4,transition:"color 0.15s"}}>✕</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* MODAL: Today Top 5 */}
+      {showTodayModal && (
+        <div className="modal-bg" onClick={()=>setShowTodayModal(false)}>
+          <div className="modal" onClick={e=>e.stopPropagation()}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:18}}>
+              <h3 style={{margin:0,fontFamily:"'Syne',sans-serif",color:"#f97316",fontSize:18}}>Today's Top Transactions</h3>
+              <button onClick={()=>setShowTodayModal(false)} style={{background:"transparent",border:"none",color:"#6b7280",fontSize:20,cursor:"pointer"}}>✕</button>
+            </div>
+            <p style={{margin:"0 0 16px",color:"#6b7280",fontSize:13}}>Total today: <strong style={{color:"#f97316"}}>{fmt(todayTotal)}</strong></p>
+            {todayExpenses.length===0
+              ? <p style={{color:"#6b7280",textAlign:"center",padding:"20px 0"}}>No expenses logged today yet.<br/><span style={{fontSize:13}}>Add one above! 👆</span></p>
+              : todayExpenses.sort((a,b)=>b.amount-a.amount).slice(0,5).map((e,i)=>(
+                <div key={e.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"12px 14px",background:"rgba(255,255,255,0.04)",borderRadius:10,marginBottom:8,borderLeft:`3px solid ${CAT_COLORS[e.category]}`}}>
+                  <div style={{display:"flex",gap:10,alignItems:"center"}}>
+                    <span style={{fontSize:11,color:"#6b7280",width:16}}>#{i+1}</span>
+                    <span style={{fontSize:18}}>{CAT_ICONS[e.category]}</span>
+                    <div><p style={{margin:0,fontWeight:500,fontSize:14}}>{e.description}</p><p style={{margin:0,fontSize:11,color:"#6b7280"}}>{e.category}</p></div>
+                  </div>
+                  <span style={{fontWeight:700,color:CAT_COLORS[e.category],fontSize:16}}>{fmt(e.amount)}</span>
+                </div>
+              ))
+            }
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Month */}
+      {showMonthModal && (
+        <div className="modal-bg" onClick={()=>setShowMonthModal(false)}>
+          <div className="modal" onClick={e=>e.stopPropagation()}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+              <h3 style={{margin:0,fontFamily:"'Syne',sans-serif",color:"#60a5fa",fontSize:18}}>This Month's Summary</h3>
+              <button onClick={()=>setShowMonthModal(false)} style={{background:"transparent",border:"none",color:"#6b7280",fontSize:20,cursor:"pointer"}}>✕</button>
+            </div>
+            <p style={{margin:"0 0 10px",fontSize:30,fontWeight:700,color:"#60a5fa"}}>{fmt(monthTotal)}</p>
+            <div style={{display:"flex",gap:8,marginBottom:22,flexWrap:"wrap"}}>
+              {qoq!==null && <span style={{fontSize:12,color:parseFloat(qoq)>0?"#f87171":"#22c55e",padding:"4px 12px",borderRadius:20,background:"rgba(255,255,255,0.06)"}}>
+                QoQ {parseFloat(qoq)>0?"↑":"↓"} {Math.abs(qoq)}% vs last month ({fmt(prevMonthTotal)})
+              </span>}
+              {yoy!==null
+                ? <span style={{fontSize:12,color:parseFloat(yoy)>0?"#f87171":"#22c55e",padding:"4px 12px",borderRadius:20,background:"rgba(255,255,255,0.06)"}}>YoY {parseFloat(yoy)>0?"↑":"↓"} {Math.abs(yoy)}% vs last year ({fmt(prevYearMonthTotal)})</span>
+                : <span style={{fontSize:12,color:"#6b7280",padding:"4px 12px",borderRadius:20,background:"rgba(255,255,255,0.06)"}}>No YoY data</span>}
+            </div>
+            <h4 style={{margin:"0 0 12px",color:"#94a3b8",fontSize:12,letterSpacing:"1px"}}>TOP 5 CATEGORIES</h4>
+            {monthTopCats.map((c,i)=>(
+              <div key={c.cat} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"13px 15px",background:"rgba(255,255,255,0.04)",borderRadius:12,marginBottom:8,borderLeft:`3px solid ${CAT_COLORS[c.cat]}`}}>
+                <div style={{display:"flex",gap:12,alignItems:"center"}}>
+                  <span style={{fontSize:20}}>{CAT_ICONS[c.cat]}</span>
+                  <div><p style={{margin:0,fontWeight:600,fontSize:15}}>{c.cat}</p><p style={{margin:0,fontSize:11,color:"#6b7280"}}>{((c.amt/monthTotal)*100).toFixed(1)}% of month</p></div>
+                </div>
+                <span style={{fontWeight:700,color:CAT_COLORS[c.cat],fontSize:18}}>{fmt(c.amt)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: WhatsApp */}
+      {showWA && (
+        <div className="modal-bg" onClick={()=>setShowWA(false)}>
+          <div className="modal" onClick={e=>e.stopPropagation()}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+              <h3 style={{margin:0,fontFamily:"'Syne',sans-serif",color:"#22c55e",fontSize:18}}>📲 WhatsApp Summary</h3>
+              <button onClick={()=>setShowWA(false)} style={{background:"transparent",border:"none",color:"#6b7280",fontSize:20,cursor:"pointer"}}>✕</button>
+            </div>
+            <p style={{margin:"0 0 14px",fontSize:12,color:"#6b7280"}}>To: <strong style={{color:"#e2e8f0"}}>+91 9930559022</strong> · Daily at 7:00 AM</p>
+            <pre style={{background:"#0a0f1a",border:"1px solid #1e2a42",borderRadius:12,padding:"16px",fontSize:13,color:"#e2e8f0",whiteSpace:"pre-wrap",lineHeight:1.8,margin:"0 0 16px",maxHeight:280,overflowY:"auto"}}>{waMessage}</pre>
+            <div style={{display:"flex",gap:10}}>
+              <button onClick={()=>{navigator.clipboard?.writeText(waMessage).catch(()=>{}); setAddMsg("Copied!"); setTimeout(()=>setAddMsg(""),2000);}}
+                style={{flex:1,background:"#1e2130",border:"1px solid #2e3347",color:"#e2e8f0",borderRadius:10,padding:"11px",fontSize:13,fontWeight:600,cursor:"pointer"}}>
+                📋 Copy Message
+              </button>
+              <a href={`https://wa.me/919930559022?text=${encodeURIComponent(waMessage)}`} target="_blank" rel="noreferrer"
+                style={{flex:1,background:"#128c3e",color:"#fff",borderRadius:10,padding:"11px",fontSize:13,fontWeight:600,cursor:"pointer",textDecoration:"none",textAlign:"center",display:"flex",alignItems:"center",justifyContent:"center",gap:6}}>
+                💬 Open in WhatsApp
+              </a>
+            </div>
+            <p style={{margin:"12px 0 0",fontSize:11,color:"#3a4256",lineHeight:1.6}}>
+              💡 For fully automated 7am daily scheduling, connect this to Twilio, WATI, or AiSensy's WhatsApp Business API.
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
